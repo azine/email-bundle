@@ -1,0 +1,30 @@
+name: Dependency security
+
+on:
+  schedule:
+    - cron: '58 5 * * *'
+      timezone: Europe/Zurich
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          extensions: mailparse
+          coverage: none
+          tools: composer:v2
+      # Create a temporary lock for this library, including versions with advisories.
+      - name: Resolve dependencies without installing packages
+        run: composer update --no-install --no-scripts --no-plugins --no-interaction --no-blocking --no-audit
+      - name: Audit locked Composer dependencies
+        run: composer audit --locked --no-interaction --no-plugins --abandoned=report
