@@ -11,6 +11,8 @@ permissions:
 
 jobs:
   audit:
+    outputs:
+      manifest: ${{ steps.resolve.outputs.manifest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -23,8 +25,72 @@ jobs:
           extensions: mailparse
           coverage: none
           tools: composer:v2
-      # Create a temporary lock for this library, including versions with advisories.
-      - name: Resolve dependencies without installing packages
-        run: composer update --no-install --no-scripts --no-plugins --no-interaction --no-blocking --no-audit
-      - name: Audit locked Composer dependencies
-        run: composer audit --locked --no-interaction --no-plugins --abandoned=report
+      - name: Check latest and lowest installable dependency sets
+        id: resolve
+        run: |
+          python3 .github/scripts/security_constraints.py
+          if ! git diff --quiet -- composer.json; then
+            echo "manifest=$(base64 -w0 composer.json)" >> "$GITHUB_OUTPUT"
+          fi
+
+  verify:
+    needs: audit
+    if: needs.audit.outputs.manifest != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        dependencies: [stable, lowest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          extensions: mailparse
+          coverage: none
+          tools: composer:v2
+      - name: Verify the corrected resolution
+        env:
+          MANIFEST: ${{ needs.audit.outputs.manifest }}
+          MODE: ${{ matrix.dependencies }}
+        run: |
+          base64 -d <<< "$MANIFEST" > composer.json
+          args=(--prefer-stable)
+          if [[ "$MODE" == lowest ]]; then args+=(--prefer-lowest); fi
+          composer update --no-interaction --no-install --no-scripts --no-plugins --no-audit "${args[@]}"
+          composer audit --locked --no-plugins --abandoned=report
+          composer install --prefer-dist --no-interaction --no-plugins --no-scripts
+          vendor/bin/phpunit -c phpunit.xml.dist
+
+  apply:
+    needs: [audit, verify]
+    if: github.event_name == 'schedule' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Apply the tested manifest or submit it for required review
+        env:
+          MANIFEST: ${{ needs.audit.outputs.manifest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)" = "$GITHUB_SHA"
+          base64 -d <<< "$MANIFEST" > composer.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Exclude dependency versions affected by security advisories' -- composer.json
+          if git push origin "HEAD:$GITHUB_REF"; then exit 0; fi
+          # Respect branch rules. Repeated audits of the same manifest reuse one branch.
+          test "$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)" = "$GITHUB_SHA"
+          branch="security/constraints-$(git rev-parse --short=12 HEAD^{tree})"
+          if [[ -z "$(git ls-remote origin "refs/heads/$branch")" ]]; then
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          gh pr view "$branch" --json url --jq .url || gh pr create --head "$branch" --base "$GITHUB_REF_NAME" \
+            --title 'Exclude insecure Composer versions' --body 'Stable and lowest resolutions passed Composer audit and the test suite. No release or deployment.'
