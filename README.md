@@ -7,9 +7,9 @@ Symfony bundle for multipart Twig emails, newsletters, notifications, account em
 - PHP 8.5
 - Symfony 7.4
 - Doctrine ORM 3.6
-- Twig 3.14
+- Twig `^3.31.1`
 - FOSUserBundle 4.1
-- PHP extensions `ctype`, `fileinfo`, `filter`, `json` and `mailparse`
+- PHP extensions `fileinfo`, `filter`, `json` and `mailparse`
 - Optional `gd` when generated GD images are embedded
 
 Version 5 replaces Swiftmailer with Symfony Mailer. It does not require `swiftmailer/swiftmailer` or `symfony/swiftmailer-bundle`.
