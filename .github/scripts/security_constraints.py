@@ -3,6 +3,7 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 
 
 def checked_audit(options):
@@ -46,6 +47,11 @@ if __name__ == '__main__':
     # vulnerable releases that consumers can still install.
     reports = [checked_audit([]), checked_audit(['--prefer-lowest'])]
     if any(reports):
+        if '--check' in sys.argv:
+            for mode, report in zip(('stable', 'lowest'), reports):
+                for name, findings in report.items():
+                    print(mode, name, [item['advisoryId'] for item in findings])
+            raise SystemExit('Vulnerable dependencies allowed by composer.json')
         manifest['conflict'] = exclusions(manifest, reports)
         indent = re.search(r'\n([ \t]+)"', original).group(1)
         path.write_text(json.dumps(manifest, indent=indent, ensure_ascii=False) + '\n')
