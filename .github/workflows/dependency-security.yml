@@ -1,4 +1,4 @@
-name: Dependency security
+name: Security Update
 
 on:
   schedule:
